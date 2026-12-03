@@ -1,0 +1,40 @@
+name: Update par yields
+on:
+  schedule:
+    - cron: "40 22 * * 1-5"   # Mon-Fri, after Treasury posts the day's par curve
+    - cron: "40 7 * * 2-6"    # next morning, retry
+  workflow_dispatch:
+  push:
+    branches: [pipeline/par-yields]
+    paths: ["scripts/update_par_yields.py", ".github/workflows/update-par-yields.yml"]
+permissions:
+  contents: write
+  issues: write
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Fetch and update
+        run: python scripts/update_par_yields.py
+      - name: Upload data
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: par-yields
+          path: data/par-yields.json
+          if-no-files-found: ignore
+      - name: Commit data (main only)
+        if: github.ref == 'refs/heads/main'
+        run: |
+          git config user.name "moneyspider-data-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git pull --rebase --quiet || true
+          git add data/par-yields.json
+          git diff --cached --quiet || (git commit -m "Par yields data refresh" && git push)
+      - name: Open issue on failure
+        if: failure() && github.ref == 'refs/heads/main'
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh issue create --title "Par yields refresh failed $(date -u +%F)" --body "See ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
