@@ -18,6 +18,7 @@ H10_BROAD = "https://www.federalreserve.gov/releases/h10/summary/jrxwtfb_nb.htm"
 TSY = ("https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rates.csv/"
        "{y}/all?type=daily_treasury_yield_curve&field_tdr_date_value={y}&page&_format=csv")
 MOF = "https://www.mof.go.jp/english/policy/jgbs/reference/interest_rate/jgbcme.csv"
+MOF_ALL = "https://www.mof.go.jp/english/policy/jgbs/reference/interest_rate/historical/jgbcme_all.csv"
 MON = {m: i for i, m in enumerate("JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC".split(), 1)}
 
 def get(url, timeout=60):
@@ -141,6 +142,8 @@ def main():
     if not us or not jp: die("Treasury or MoF series empty")
     last = {"usdjpy": max(jpy), "us10y": max(us), "jgb10y": max(jp), "dxy": max(broad)}
     common = min(last["usdjpy"], last["us10y"], last["jgb10y"])
+    if min(jp) > common:  # start of a month: MoF's current file holds only the new month (3 Dec 2026)
+        jp.update(parse_mof(get(MOF_ALL)))
     vj = on_or_before(jpy, common); vu = on_or_before(us, common); vg = on_or_before(jp, common)
     check("USD/JPY", vj[1], 50, 300); check("US10", vu[1], 0, 15); check("JGB10", vg[1], -1, 10)
     if common.isoformat() < seed["latest"]["date"]: die(f"common date {common} older than stored {seed['latest']['date']}")
