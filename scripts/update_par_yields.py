@@ -10,7 +10,7 @@ Output: {schema, as_of, refreshed_at, tenors, latest:{date, v:[3m,2y,10y,30y]},
          year_ago:{date, v:[...]}, source}
 Fails loudly (non-zero exit) on missing or implausible data; never writes a partial file.
 """
-import csv, io, json, sys, datetime as dt, urllib.request, pathlib
+import csv, io, json, re, sys, datetime as dt, urllib.request, pathlib
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 OUT = ROOT / "data" / "par-yields.json"
@@ -18,6 +18,9 @@ UA = {"User-Agent": "Mozilla/5.0 (compatible; moneyspider-data-bot; +https://www
 TSY = ("https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rates.csv/"
        "{y}/all?type=daily_treasury_yield_curve&field_tdr_date_value={y}&page&_format=csv")
 TENORS = ["3 Mo", "2 Yr", "10 Yr", "30 Yr"]
+XML = ("https://home.treasury.gov/resource-center/data-chart-center/interest-rates/pages/xml"
+       "?data=daily_treasury_yield_curve&field_tdr_date_value={y}")
+XML_TAGS = ["BC_3MONTH", "BC_2YEAR", "BC_10YEAR", "BC_30YEAR"]
 
 
 def get(url, timeout=60):
@@ -41,7 +44,7 @@ def parse(raw):
     hdr = [h.strip().strip('"') for h in next(rd)]
     missing = [t for t in TENORS if t not in hdr]
     if missing:
-        die("Treasury CSV: columns missing: " + ", ".join(missing) + " | header: " + ",".join(hdr))
+        raise ValueError("CSV columns missing: " + ", ".join(missing))
     ix = [hdr.index(t) for t in TENORS]
     out = {}
     for row in rd:
@@ -57,6 +60,36 @@ def parse(raw):
     return out
 
 
+def parse_xml(raw):
+    """Same curve from Treasury's XML (OData) feed: one <m:properties> block per day."""
+    out = {}
+    for blk in re.findall(r"<m:properties>(.*?)</m:properties>", raw, re.S):
+        dm = re.search(r"<d:NEW_DATE[^>]*>(\d{4}-\d{2}-\d{2})", blk)
+        if not dm:
+            continue
+        vals = []
+        for t in XML_TAGS:
+            m = re.search(r"<d:%s[^>]*>([-0-9.]+)<" % t, blk)
+            vals.append(float(m.group(1)) if m else None)
+        if None not in vals:
+            out[dt.date.fromisoformat(dm.group(1))] = vals
+    return out
+
+
+def year(y):
+    """Try the CSV route, then the XML route; return {date: values} and the route used."""
+    errs = []
+    for name, url, fn in (("csv", TSY, parse), ("xml", XML, parse_xml)):
+        try:
+            rows = fn(get(url.format(y=y)))
+            if rows:
+                return rows, name
+            errs.append(f"{name}: no complete rows")
+        except Exception as e:
+            errs.append(f"{name}: {e}")
+    die(f"Treasury {y}: " + " | ".join(errs))
+
+
 def on_or_before(series, day):
     ds = [d for d in series if d <= day]
     return (max(ds), series[max(ds)]) if ds else (None, None)
@@ -64,9 +97,9 @@ def on_or_before(series, day):
 
 def main():
     today = dt.datetime.now(dt.timezone.utc).date()
-    cur = parse(get(TSY.format(y=today.year)))
-    if not cur and today.month == 1:  # first days of January: no rows yet this year
-        cur = parse(get(TSY.format(y=today.year - 1)))
+    cur, route = year(today.year) if not (today.month == 1 and today.day < 8) else ({}, "")
+    if not cur:  # first days of January: no rows yet this year
+        cur, route = year(today.year - 1)
     if not cur:
         die("Treasury CSV: no complete rows for the current year")
     d_now = max(cur)
@@ -76,7 +109,7 @@ def main():
     for name, v in zip(TENORS, v_now):
         if not (0 <= v <= 15):
             die(f"{name}={v} on {d_now} outside 0..15")
-    prev = parse(get(TSY.format(y=d_now.year - 1)))
+    prev, _ = year(d_now.year - 1)
     target = dt.date(d_now.year - 1, d_now.month, min(d_now.day, 28) if d_now.month == 2 else d_now.day)
     d_ago, v_ago = on_or_before(prev, target)
     if d_ago is None:
@@ -93,6 +126,7 @@ def main():
         "latest": {"date": d_now.isoformat(), "v": [round(x, 2) for x in v_now]},
         "year_ago": {"date": d_ago.isoformat(), "v": [round(x, 2) for x in v_ago]},
         "source": "US Treasury, Daily Treasury Par Yield Curve Rates (home.treasury.gov), public domain",
+        "route": route,
     }
     OUT.parent.mkdir(exist_ok=True)
     OUT.write_text(json.dumps(data, separators=(",", ":")))
