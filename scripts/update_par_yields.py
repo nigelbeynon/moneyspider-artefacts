@@ -20,6 +20,7 @@ TSY = ("https://home.treasury.gov/resource-center/data-chart-center/interest-rat
 TENORS = ["3 Mo", "2 Yr", "10 Yr", "30 Yr"]
 XML = ("https://home.treasury.gov/resource-center/data-chart-center/interest-rates/pages/xml"
        "?data=daily_treasury_yield_curve&field_tdr_date_value={y}")
+FRED = "https://fred.stlouisfed.org/graph/fredgraph.csv?id=DGS3MO,DGS2,DGS10,DGS30&cosd={y}-01-01&coed={y}-12-31"
 XML_TAGS = ["BC_3MONTH", "BC_2YEAR", "BC_10YEAR", "BC_30YEAR"]
 
 
@@ -76,10 +77,27 @@ def parse_xml(raw):
     return out
 
 
+def parse_fred(raw):
+    """FRED republication of Treasury's constant-maturity (par) yields: DGS3MO, DGS2, DGS10, DGS30."""
+    rd = csv.reader(io.StringIO(raw))
+    hdr = next(rd)
+    want = ["DGS3MO", "DGS2", "DGS10", "DGS30"]
+    if any(w not in hdr for w in want):
+        raise ValueError("FRED columns missing: " + ",".join(hdr))
+    ix = [hdr.index(w) for w in want]
+    out = {}
+    for row in rd:
+        try:
+            out[dt.date.fromisoformat(row[0])] = [float(row[i]) for i in ix]
+        except (ValueError, IndexError):
+            continue
+    return out
+
+
 def year(y):
     """Try the CSV route, then the XML route; return {date: values} and the route used."""
     errs = []
-    for name, url, fn in (("csv", TSY, parse), ("xml", XML, parse_xml)):
+    for name, url, fn in (("csv", TSY, parse), ("xml", XML, parse_xml), ("fred", FRED, parse_fred)):
         try:
             rows = fn(get(url.format(y=y)))
             if rows:
@@ -104,7 +122,7 @@ def main():
         die("Treasury CSV: no complete rows for the current year")
     d_now = max(cur)
     v_now = cur[d_now]
-    if (today - d_now).days > 10:
+    if (today - d_now).days > 10:  # FRED lags Treasury by about a day
         die(f"latest Treasury row {d_now} is more than 10 days old")
     for name, v in zip(TENORS, v_now):
         if not (0 <= v <= 15):
@@ -125,7 +143,7 @@ def main():
         "tenors": ["3m", "2y", "10y", "30y"],
         "latest": {"date": d_now.isoformat(), "v": [round(x, 2) for x in v_now]},
         "year_ago": {"date": d_ago.isoformat(), "v": [round(x, 2) for x in v_ago]},
-        "source": "US Treasury, Daily Treasury Par Yield Curve Rates (home.treasury.gov), public domain",
+        "source": "US Treasury daily par yield curve (home.treasury.gov); FRED DGS3MO/DGS2/DGS10/DGS30 republication when Treasury's files are unavailable. Public domain.",
         "route": route,
     }
     OUT.parent.mkdir(exist_ok=True)
