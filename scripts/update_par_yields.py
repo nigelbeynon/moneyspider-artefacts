@@ -22,8 +22,11 @@ TENORS = ["3 Mo", "2 Yr", "10 Yr", "30 Yr"]
 
 def get(url, timeout=60):
     req = urllib.request.Request(url, headers=UA)
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return r.read().decode("utf-8", "replace")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.read().decode("utf-8", "replace")
+    except Exception as e:
+        raise RuntimeError(f"{e} for {url}") from e
 
 
 def die(msg):
