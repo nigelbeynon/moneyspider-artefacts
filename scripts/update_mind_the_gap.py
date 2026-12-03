@@ -93,6 +93,24 @@ def parse_treasury(raw):
             m, d, y = r[0].split("/"); out[dt.date(int(y), int(m), int(d))] = fnum(r[i])
     return out
 
+FRED10 = "https://fred.stlouisfed.org/graph/fredgraph.csv?id=DGS10&cosd={y}-01-01"
+
+def parse_fred10(raw):
+    """FRED DGS10: Treasury's 10-year constant-maturity (par) yield, the same series."""
+    out = {}
+    for r in list(csv.reader(io.StringIO(raw)))[1:]:
+        if len(r) > 1 and fnum(r[1]) is not None: out[dt.date.fromisoformat(r[0])] = fnum(r[1])
+    return out
+
+def us10_series(yr):
+    """Treasury CSV first; FRED DGS10 when Treasury's file is unavailable (its CSV 404s from 3 Dec 2026)."""
+    try:
+        s = parse_treasury(get(TSY.format(y=yr)))
+        if s: return s
+    except Exception as e:
+        print("Treasury CSV unavailable, using FRED DGS10:", e)
+    return parse_fred10(get(FRED10.format(y=yr)))
+
 # ---- Japan MoF CSV ----------------------------------------------------------------------------
 def parse_mof(raw):
     rd = csv.reader(io.StringIO(raw)); out = {}; i = None
@@ -119,7 +137,7 @@ def main():
     bpage = get(H10_BROAD); dump("h10_broad.html", bpage)
     broad = parse_broad_daily(bpage); broad.update(broad_wk)
     if len(broad) < 3000: die(f"H.10 broad history too short: {len(broad)} rows")
-    us = parse_treasury(get(TSY.format(y=yr))); jp = parse_mof(get(MOF))
+    us = us10_series(yr); jp = parse_mof(get(MOF))
     if not us or not jp: die("Treasury or MoF series empty")
     last = {"usdjpy": max(jpy), "us10y": max(us), "jgb10y": max(jp), "dxy": max(broad)}
     common = min(last["usdjpy"], last["us10y"], last["jgb10y"])
