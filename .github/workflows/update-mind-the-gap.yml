@@ -1,7 +1,9 @@
 name: Update Mind the Gap
 on:
   schedule:
-    - cron: "45 21 * * 4"   # Thu, after the weekly Fed H.10 release (4:15pm ET)
+    - cron: "0 22 * * 1"    # Mon, after the weekly Fed H.10 release (4:15pm ET, 20:15 or 21:15 UTC)
+    - cron: "30 8 * * 2"    # Tue, retry
+    - cron: "45 21 * * 4"   # Thu, midweek refresh
     - cron: "30 8 * * 5"    # Fri, retry
     - cron: "30 8 * * 1"    # Mon, retry
   workflow_dispatch:
